@@ -56,15 +56,32 @@ $render = function (Plugin $plugin, string $name, ?string $catalogName = null) u
     try {
         if ($plugin->data_strategy === 'polling' && $plugin->polling_url) {
             // Some data sources are slow to answer: retry before giving up.
-            for ($try = 1; $try <= 3; $try++) {
+            // A part failed if the payload (or any of its IDX_n parts, for multi-URL plugins) is an error.
+            $failed = function ($payload): bool {
+                if (empty($payload)) {
+                    return true;
+                }
+                if (! is_array($payload)) {
+                    return false;
+                }
+                if (isset($payload['error']) && count($payload) === 1) {
+                    return true;
+                }
+                foreach ($payload as $k => $v) {
+                    if (is_string($k) && str_starts_with($k, 'IDX_') && is_array($v) && isset($v['error']) && count($v) === 1) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            for ($try = 1; $try <= 4; $try++) {
                 $plugin->updateDataPayload();
                 $plugin->refresh();
-                $payload = $plugin->data_payload;
-                if (! empty($payload) && ! (is_array($payload) && isset($payload['error']) && count($payload) === 1)) {
+                if (! $failed($plugin->data_payload)) {
                     break;
                 }
-                say("retry $name (no data, attempt $try)");
-                sleep(3);
+                say("retry $name (incomplete data, attempt $try)");
+                sleep(4 * $try);  // back off: some free APIs limit how fast you can ask
             }
             $payload = $plugin->data_payload;
             if (empty($payload) || (is_array($payload) && isset($payload['error']) && count($payload) === 1)) {
