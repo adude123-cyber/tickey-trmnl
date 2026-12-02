@@ -1,0 +1,98 @@
+name: Add or remove a plugin
+
+# Triggered by the Add / Remove buttons on the Tickey site: they open a pre-filled issue.
+# Only issues opened by the repo owner are acted on.
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: manage
+  cancel-in-progress: false
+
+jobs:
+  manage:
+    if: >-
+      github.event.issue.user.login == github.repository_owner &&
+      (startsWith(github.event.issue.title, 'Add plugin:') || startsWith(github.event.issue.title, 'Remove plugin:'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update screens.yml
+        id: edit
+        env:
+          TITLE: ${{ github.event.issue.title }}
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          title, body = os.environ["TITLE"], os.environ.get("BODY") or ""
+          action, _, name = title.partition(":")
+          name = name.strip()
+          action = action.strip().lower()
+          out = open(os.environ["GITHUB_OUTPUT"], "a")
+          if not re.fullmatch(r"[\w .,'&()+/!-]{1,80}", name):
+              out.write("msg=That plugin name has unexpected characters, so I left it alone.\n"); sys.exit(0)
+          lines = open("screens.yml").read().split("\n")
+          def entry_name(line):
+              m = re.match(r"\s*-\s*plugin:\s*(.+?)\s*$", line)
+              return m.group(1).strip().strip("'\"") if m else None
+          present = [i for i, l in enumerate(lines) if (entry_name(l) or "").lower() == name.lower()]
+          if action == "add plugin":
+              if present:
+                  out.write(f"msg={name} is already on your Tickey.\n"); sys.exit(0)
+              # optional settings from the ```yaml block in the issue
+              settings = []
+              m = re.search(r"```yaml\s*\n(.*?)```", body, re.S)
+              if m:
+                  for l in m.group(1).splitlines():
+                      l = l.rstrip()
+                      if re.fullmatch(r"\s*[\w-]+\s*:\s*.*", l) and not l.lstrip().startswith("#"):
+                          k, _, v = l.strip().partition(":")
+                          settings.append(f"      {k.strip()}: {v.strip()}")
+              quoted = '"' + name.replace('"', '') + '"'
+              new = [f"  - plugin: {quoted}"] + (["    settings:"] + settings if settings else [])
+              while lines and lines[-1].strip() == "":
+                  lines.pop()
+              lines += new + [""]
+              out.write(f"msg=Added **{name}**. It'll appear on your Tickey within a few minutes.\n")
+          else:
+              if not present:
+                  out.write(f"msg={name} wasn't on your Tickey.\n"); sys.exit(0)
+              i = present[0]
+              indent = len(lines[i]) - len(lines[i].lstrip())
+              j = i + 1
+              while j < len(lines) and lines[j].strip() and (len(lines[j]) - len(lines[j].lstrip())) > indent:
+                  j += 1
+              del lines[i:j]
+              out.write(f"msg=Removed **{name}**. Your Tickey updates within a few minutes.\n")
+          open("screens.yml", "w").write("\n".join(lines))
+          out.write("changed=true\n")
+          PY
+
+      - name: Commit and re-render
+        if: steps.edit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ github.event.issue.title }}
+        run: |
+          git config user.name "tickey-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add screens.yml
+          git commit -qm "$TITLE"
+          git push -q
+          gh workflow run render.yml
+
+      - name: Reply and close
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MSG: ${{ steps.edit.outputs.msg }}
+          NUM: ${{ github.event.issue.number }}
+        run: |
+          gh issue close "$NUM" --comment "${MSG:-Done.} Check your screens: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
