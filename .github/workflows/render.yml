@@ -84,6 +84,14 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@v4
 
-      # Public repos stop scheduled runs after 60 days without activity; this keeps it alive.
-      - uses: gautamkrishnar/keepalive-workflow@v2
-        continue-on-error: true
+      # Public repos pause scheduled runs after 60 days without activity: record a
+      # heartbeat once a week (Sunday, first run after midnight UTC).
+      - name: Weekly heartbeat
+        if: github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%u%H)" = "700" ] && [ "$(date -u +%M)" -lt 30 ]; then
+            date -u +%FT%TZ > heartbeat.txt
+            git config user.name "tickey-bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add heartbeat.txt && git commit -qm "Heartbeat" && git push -q
+          fi
