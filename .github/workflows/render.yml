@@ -1,0 +1,89 @@
+name: Render TRMNL screens
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # every 30 minutes (GitHub may run it a few minutes late)
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["plugins.json", "render.php", ".github/workflows/render.yml"]
+
+permissions:
+  contents: write   # keepalive below
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: render
+  cancel-in-progress: false
+
+env:
+  LARAPAPER_REPO: https://github.com/usetrmnl/larapaper.git
+  LARAPAPER_COMMIT: 93d0f64355bd94d176fd898def27793c113c0036
+  BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.4"
+          extensions: imagick, intl, gd, pdo_sqlite, sqlite3, zip
+          tools: composer
+
+      - name: Restore LaraPaper
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: larapaper
+          key: larapaper-${{ env.LARAPAPER_COMMIT }}-v1
+
+      - name: Install LaraPaper
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "1"
+        run: |
+          git init larapaper
+          cd larapaper
+          git remote add origin "$LARAPAPER_REPO"
+          git fetch --depth 1 origin "$LARAPAPER_COMMIT"
+          git checkout FETCH_HEAD
+          composer install --no-dev --optimize-autoloader --no-interaction
+          npm ci --no-audit --no-fund
+
+      - name: Prepare a fresh database
+        working-directory: larapaper
+        run: |
+          cp .env.example .env
+          echo "APP_URL=http://localhost" >> .env
+          echo "HTTP_CLIENT_TIMEOUT=25" >> .env
+          echo "DB_DATABASE=$PWD/database/cloud.sqlite" >> .env
+          rm -f database/cloud.sqlite && touch database/cloud.sqlite
+          php artisan key:generate --force
+          php artisan migrate --force
+          php artisan db:seed --class=DeviceCatalogSeeder --force
+          php artisan storage:link || true
+
+      - name: Render screens
+        run: |
+          export PUPPETEER_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
+          php render.php "$PWD/larapaper" plugins.json site "$BASE_URL"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+      # Public repos stop scheduled runs after 60 days without activity; this keeps it alive.
+      - uses: gautamkrishnar/keepalive-workflow@v2
+        continue-on-error: true
