@@ -22,3 +22,4 @@ catalog:
   #   settings:
   #     city: Seattle
   - plugin: "brwoodside-trmnl-flight-tracker"
+  - trmnl: 179733  # Sound Transit Link Light Rail Dashboard
