@@ -33,6 +33,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # LaraPaper runs plugins' data-slimming scripts (transform.js) only on Node 24+.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.4"
