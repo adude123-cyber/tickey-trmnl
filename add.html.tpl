@@ -29,7 +29,7 @@
 
 <p><a href="./">← Back to my screens</a></p>
 <h1>Add plugins</h1>
-<p id="modeLine"></p>
+<div class="panel" id="modeLine"></div>
 
 <div class="panel hide" id="setup">
   <b>Turn on one-click adding</b> (one time, about a minute)
@@ -47,7 +47,10 @@
   <button data-tab="official" class="on">TRMNL catalog ({{OFFICIAL_COUNT}})</button>
   <button data-tab="community">Community ({{COMMUNITY_COUNT}})</button>
 </div>
+<p id="note" style="color:var(--mute);font-size:13px">Not finding something? TRMNL's built-in integrations (Google Calendar, Spotify, Todoist…) only run on TRMNL's paid service, so they aren't in these catalogs.</p>
+<h3 class="hdr hide" id="hOfficial"></h3>
 <div class="grid" id="official">{{OFFICIAL}}</div>
+<h3 class="hdr hide" id="hCommunity"></h3>
 <div class="grid hide" id="community">{{COMMUNITY}}</div>
 <div id="toast"></div>
 
@@ -61,13 +64,13 @@ function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add
 
 function renderMode() {
   if (token()) {
-    $("#modeLine").innerHTML = "⚡ <b>One-click is on</b>: tap <b>Add</b> and it's done. <a href='#' id='off'>Turn off</a>";
+    $("#modeLine").innerHTML = "⚡ <b>One-click is on.</b> Tap <b>Add</b> and it's done. <a href='#' id='off'>Turn off</a>";
     $("#off").onclick = (e) => { e.preventDefault(); try { localStorage.removeItem("tickey_gh"); } catch (x) {} renderMode(); };
     $("#setup").classList.add("hide");
   } else {
-    $("#modeLine").innerHTML = "Tap <b>Add</b>, then <b>Submit new issue</b> on the GitHub page that opens. " +
-      "<a href='#' id='on'>⚡ Make it one click</a>";
-    $("#on").onclick = (e) => { e.preventDefault(); $("#setup").classList.toggle("hide"); };
+    $("#modeLine").innerHTML = "<button class='btn' id='on'>⚡ Turn on one-click adding</button> " +
+      "<span style='color:var(--mute)'>Until then, <b>Add</b> opens GitHub and you tap <b>Submit new issue</b>.</span>";
+    $("#on").onclick = () => { $("#setup").classList.remove("hide"); $("#setup").scrollIntoView({ behavior: "smooth" }); };
   }
 }
 $("#tokenLink").href = "https://github.com/settings/personal-access-tokens/new?" + new URLSearchParams({
@@ -149,13 +152,28 @@ document.addEventListener("click", (e) => {
 });
 document.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => {
   document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x === b));
-  $("#official").classList.toggle("hide", b.dataset.tab !== "official");
-  $("#community").classList.toggle("hide", b.dataset.tab !== "community");
+  tab = b.dataset.tab; applySearch();
 });
-$("#q").oninput = (e) => {
-  const v = e.target.value.toLowerCase();
-  document.querySelectorAll(".card").forEach((c) => c.style.display = c.dataset.q.includes(v) ? "" : "none");
-};
+let tab = "official";
+function applySearch() {
+  const words = $("#q").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const searching = words.length > 0;
+  for (const id of ["official", "community"]) {
+    let n = 0;
+    document.querySelectorAll("#" + id + " .card").forEach((c) => {
+      const hit = words.every((w) => c.dataset.q.includes(w));
+      c.style.display = hit ? "" : "none"; n += hit;
+    });
+    // While searching, show matches from both catalogs at once.
+    const show = searching ? n > 0 : id === tab;
+    $("#" + id).classList.toggle("hide", !show);
+    const h = $(id === "official" ? "#hOfficial" : "#hCommunity");
+    h.textContent = (id === "official" ? "TRMNL catalog" : "Community") + " · " + n + " match" + (n === 1 ? "" : "es");
+    h.classList.toggle("hide", !searching);
+  }
+  document.querySelector(".tabs").classList.toggle("hide", searching);
+}
+$("#q").oninput = applySearch;
 // Remove links from the screens page arrive as add.html#remove=<ref>
 const m = location.hash.match(/^#remove=(.+)$/);
 if (m) {
