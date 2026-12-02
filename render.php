@@ -73,7 +73,20 @@ $render = function (Plugin $plugin, string $name, ?string $catalogName = null) u
                 return;
             }
         }
-        $markup = $plugin->render(device: $device);
+        try {
+            $markup = $plugin->render(device: $device);
+        } catch (Throwable $te) {
+            // Templates written for TRMNL's own engine: retry with the compatible renderer.
+            if ($plugin->preferred_renderer !== 'trmnl-liquid' && config('services.trmnl.liquid_enabled')
+                && str_contains(get_class($te), 'Liquid')) {
+                say("note  $name: retrying with trmnl-liquid (".Str::limit($te->getMessage(), 80).')');
+                $plugin->preferred_renderer = 'trmnl-liquid';
+                $plugin->save();
+                $markup = $plugin->render(device: $device);
+            } else {
+                throw $te;
+            }
+        }
         if (str_contains($markup, 'TRMNL_SKIP_DISPLAY')) {
             $problems[] = "$name: the plugin chose not to show anything (often missing settings)";
             say("skip  $name (plugin asked not to be shown). data: ".Str::limit((string) json_encode($plugin->data_payload), 300));

@@ -59,12 +59,24 @@ jobs:
           composer install --no-dev --optimize-autoloader --no-interaction
           npm ci --no-audit --no-fund
 
+      - name: Install trmnl-liquid (TRMNL-compatible template engine)
+        run: |
+          mkdir -p "$HOME/bin"
+          if [ ! -x "$HOME/bin/trmnl-liquid-cli" ]; then
+            docker create --name tl bnussbau/trmnl-liquid-cli:0.2.0 >/dev/null
+            docker cp tl:/usr/local/bin/trmnl-liquid-cli "$HOME/bin/trmnl-liquid-cli"
+            docker rm tl >/dev/null
+          fi
+          "$HOME/bin/trmnl-liquid-cli" --help >/dev/null 2>&1 || true
+
       - name: Prepare a fresh database
         working-directory: larapaper
         run: |
           cp .env.example .env
           echo "APP_URL=http://localhost" >> .env
           echo "HTTP_CLIENT_TIMEOUT=25" >> .env
+          echo "TRMNL_LIQUID_ENABLED=true" >> .env
+          echo "TRMNL_LIQUID_PATH=$HOME/bin/trmnl-liquid-cli" >> .env
           echo "DB_DATABASE=$PWD/database/cloud.sqlite" >> .env
           rm -f database/cloud.sqlite && touch database/cloud.sqlite
           php artisan key:generate --force
