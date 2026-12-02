@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["plugins.json", "screens.yml", "render.php", ".github/workflows/render.yml"]
+    paths: ["plugins.json", "screens.yml", "render.php", "add.html.tpl", ".github/workflows/render.yml"]
 
 permissions:
   contents: write   # keepalive below

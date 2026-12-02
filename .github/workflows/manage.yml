@@ -37,10 +37,13 @@ jobs:
           name = name.strip()
           action = action.strip().lower()
           out = open(os.environ["GITHUB_OUTPUT"], "a")
-          if not re.fullmatch(r"[\w .,'&()+/!-]{1,80}", name):
+          if not re.fullmatch(r"[\w .,'&()+/!:-]{1,80}", name):
               out.write("msg=That plugin name has unexpected characters, so I left it alone.\n"); sys.exit(0)
           lines = open("screens.yml").read().split("\n")
           def entry_name(line):
+              t = re.match(r"\s*-\s*trmnl:\s*(\d+)", line)
+              if t:
+                  return "trmnl:" + t.group(1)
               m = re.match(r"\s*-\s*plugin:\s*(.+?)\s*$", line)
               return m.group(1).strip().strip("'\"") if m else None
           present = [i for i, l in enumerate(lines) if (entry_name(l) or "").lower() == name.lower()]
@@ -56,8 +59,11 @@ jobs:
                       if re.fullmatch(r"\s*[\w-]+\s*:\s*.*", l) and not l.lstrip().startswith("#"):
                           k, _, v = l.strip().partition(":")
                           settings.append(f"      {k.strip()}: {v.strip()}")
-              quoted = '"' + name.replace('"', '') + '"'
-              new = [f"  - plugin: {quoted}"] + (["    settings:"] + settings if settings else [])
+              if re.fullmatch(r"trmnl:\d+", name):
+                  first = f"  - trmnl: {name[6:]}"
+              else:
+                  first = '  - plugin: "' + name.replace('"', '') + '"'
+              new = [first] + (["    settings:"] + settings if settings else [])
               while lines and lines[-1].strip() == "":
                   lines.pop()
               lines += new + [""]
@@ -86,7 +92,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add screens.yml
           git commit -qm "$TITLE"
-          git push -q
+          # Another change may have landed meanwhile: rebase and retry.
+          for i in 1 2 3 4 5; do
+            git pull -q --rebase && git push -q && break
+            sleep $((i * 3))
+          done
           gh workflow run render.yml
 
       - name: Reply and close

@@ -117,12 +117,47 @@ try {
 } catch (Throwable $e) {
     say('Could not download the plugin catalog: '.$e->getMessage());
 }
-$catalogScreen = null;  // set while rendering a catalog plugin (for Remove buttons)
+$trmnlRecipes = [];  // official TRMNL catalog: id => recipe
+try {
+    for ($page = 1; $page <= 40; $page++) {
+        $resp = Http::timeout(30)->retry(2, 1000)->get('https://trmnl.com/recipes.json', ['page' => $page, 'per_page' => 100])->throw()->json();
+        foreach ($resp['data'] ?? [] as $r) {
+            $trmnlRecipes[(string) $r['id']] = $r;
+        }
+        if (empty($resp['next_page_url'])) {
+            break;
+        }
+    }
+    say('TRMNL catalog: '.count($trmnlRecipes).' plugins');
+} catch (Throwable $e) {
+    say('Could not download the TRMNL catalog: '.$e->getMessage());
+}
 if ($wanted) {
     $importer = app(PluginImportService::class);
     foreach ($wanted as $entry) {
         $key = trim(is_array($entry) ? (string) ($entry['plugin'] ?? '') : (string) $entry);
         $settings = is_array($entry) ? (array) ($entry['settings'] ?? []) : [];
+        // Official TRMNL catalog plugin, by its recipe number.
+        if (is_array($entry) && isset($entry['trmnl'])) {
+            $id = preg_replace('/\D/', '', (string) $entry['trmnl']);
+            $r = $trmnlRecipes[$id] ?? [];
+            $name = $r['name'] ?? "TRMNL plugin $id";
+            try {
+                $plugin = $importer->importFromUrl("https://trmnl.com/api/plugin_settings/$id/archive", $user, null, null, $r['icon_url'] ?? null, true);
+                $plugin->offsetUnset('trmnlp_yaml');
+                if ($settings) {
+                    $plugin->configuration = array_merge((array) ($plugin->configuration ?? []), $settings);
+                }
+                $plugin->name = $name;
+                $plugin->save();
+            } catch (Throwable $e) {
+                $problems[] = "$name: couldn't install (".Str::limit($e->getMessage(), 150).')';
+                say("fail  $name (install): ".Str::limit($e->getMessage(), 300));
+                continue;
+            }
+            $render($plugin, $name, "trmnl:$id");
+            continue;
+        }
         if ($key === '') {
             continue;
         }
@@ -204,7 +239,7 @@ function issueUrl(string $repo, string $title, string $body): string
 $items = '';
 foreach ($screens as $s) {
     $badge = $s === $now ? ' <b>(on screen now)</b>' : '';
-    $rm = ($repo && $s['catalog']) ? ' · <a class="btn" href="'.$e(issueUrl($repo, 'Remove plugin: '.$s['catalog'], "Remove this screen from my Tickey.\n\nJust click **Submit new issue**. It's handled automatically.")).'">Remove</a>' : '';
+    $rm = ($repo && $s['catalog']) ? ' · <a class="btn" href="add.html#remove='.rawurlencode($s['catalog']).'">Remove</a>' : '';
     $items .= '<figure><img src="screens/'.$e($s['file']).'" alt=""><figcaption>'.$e($s['name']).$badge.$rm.'</figcaption></figure>';
 }
 $warn = '';
@@ -218,35 +253,46 @@ $html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="wid
 file_put_contents("$outDir/index.html", $html);
 touch("$outDir/.nojekyll");
 
-// "Browse & add plugins" page: every compatible catalog plugin with an Add button.
-$installed = array_map(fn ($w) => strtolower(trim(is_array($w) ? (string) ($w['plugin'] ?? '') : (string) $w)), $wanted);
-$cards = '';
+// "Browse & add plugins" page: both catalogs, with Add buttons.
+$installed = [];
+foreach ($wanted as $w) {
+    if (is_array($w) && isset($w['trmnl'])) {
+        $installed[] = 'trmnl:'.preg_replace('/\D/', '', (string) $w['trmnl']);
+    } else {
+        $installed[] = strtolower(trim(is_array($w) ? (string) ($w['plugin'] ?? '') : (string) $w));
+    }
+}
+$card = function (string $ref, string $name, string $desc, string $img, string $link, bool $have) use ($e) {
+    $btn = $have ? '<span class="have">✓ Added</span>'
+        : '<button class="btn" data-ref="'.$e($ref).'" data-name="'.$e($name).'">Add</button>';
+    return '<div class="card" data-q="'.$e(strtolower($name.' '.$desc)).'">'
+        .($img ? '<img loading="lazy" src="'.$e($img).'" alt="">' : '<div class="noimg"></div>')
+        .'<div class="t">'.$e($name).'</div><div class="d">'.$e(Str::limit(strip_tags($desc), 110)).'</div>'
+        .'<div class="a">'.$btn.($link ? ' <a class="more" href="'.$e($link).'" target="_blank">details</a>' : '').'</div></div>';
+};
+$official = '';
+foreach ($trmnlRecipes as $id => $r) {
+    $official .= $card('trmnl:'.$id, $r['name'] ?? "Plugin $id", (string) ($r['author_bio']['description'] ?? $r['description'] ?? ''),
+        (string) ($r['screenshot_url'] ?? $r['icon_url'] ?? ''), (string) ($r['recipe_url'] ?? ''), in_array('trmnl:'.$id, $installed, true));
+}
+$community = '';
 ksort($catalog);
 foreach ($catalog as $key => $info) {
     if (! ($info['byos']['byos_laravel']['compatibility'] ?? false) || empty($info['trmnlp']['zip_url'])) {
         continue;
     }
     $name = $info['name'] ?? $key;
-    $desc = $info['author_bio']['description'] ?? '';
-    $img = $info['screenshot_url'] ?? ($info['logo_url'] ?? '');
     $have = in_array(strtolower($key), $installed, true) || in_array(strtolower($name), $installed, true);
-    $body = "Add this plugin to my Tickey screens.\n\nJust click **Submit new issue**. It's handled automatically.\n\n"
-        ."If the plugin needs settings (see its page), put them between the lines below, like `city: Seattle`:\n\n```yaml\n\n```\n";
-    $btn = $have ? '<span class="have">✓ Added</span>' : '<a class="btn" href="'.$e($repo ? issueUrl($repo, 'Add plugin: '.$key, $body) : '#').'">Add</a>';
-    $link = $info['trmnlp']['repo'] ?? '';
-    $cards .= '<div class="card" data-q="'.$e(strtolower($name.' '.$desc.' '.$key)).'">'
-        .($img ? '<img loading="lazy" src="'.$e($img).'" alt="">' : '<div class="noimg"></div>')
-        .'<div class="t">'.$e($name).'</div><div class="d">'.$e(Str::limit($desc, 110)).'</div>'
-        .'<div class="a">'.$btn.($link ? ' <a class="more" href="'.$e($link).'">details</a>' : '').'</div></div>';
+    $community .= $card((string) $key, $name, (string) ($info['author_bio']['description'] ?? ''),
+        (string) ($info['screenshot_url'] ?? $info['logo_url'] ?? ''), (string) ($info['trmnlp']['repo'] ?? ''), $have);
 }
-$addHtml = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Add plugins · Tickey</title>'
-    .'<style>body{font:15px system-ui;margin:24px auto;max-width:1100px;padding:0 16px;background:#f3f2ee;color:#1c1c1e}input{width:100%;padding:12px 14px;border:1px solid #ccc;border-radius:12px;font:inherit;margin:8px 0 18px}'
-    .'.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}.card{background:#fff;border:1px solid #ddd;border-radius:14px;overflow:hidden;display:flex;flex-direction:column}'
-    .'.card img,.noimg{width:100%;aspect-ratio:5/3;object-fit:cover;background:#eee;border-bottom:1px solid #eee}.t{font-weight:700;padding:10px 12px 2px}.d{color:#666;font-size:13px;padding:0 12px;flex:1}'
-    .'.a{padding:10px 12px 12px}.btn{display:inline-block;padding:5px 14px;background:#1c1c1e;color:#fff;border-radius:999px;text-decoration:none;font-weight:600}.have{color:#2e7d32;font-weight:700}.more{color:#666;font-size:13px;margin-left:6px}a{color:inherit}</style>'
-    .'<p><a href="./">← Back to my screens</a></p><h1>Add plugins</h1>'
-    .'<p>Tap <b>Add</b>, then <b>Submit new issue</b> on the GitHub page that opens. Your Tickey picks it up within a few minutes.</p>'
-    .'<input id="q" placeholder="Search plugins…" oninput="for(const c of document.querySelectorAll(\'.card\'))c.style.display=c.dataset.q.includes(this.value.toLowerCase())?\'\':\'none\'">'
-    .'<div class="grid">'.$cards.'</div>';
+$addHtml = file_get_contents("$here/add.html.tpl");
+$addHtml = strtr($addHtml, [
+    '{{REPO}}' => $e($repo),
+    '{{OFFICIAL}}' => $official,
+    '{{OFFICIAL_COUNT}}' => (string) count($trmnlRecipes),
+    '{{COMMUNITY}}' => $community,
+    '{{COMMUNITY_COUNT}}' => (string) substr_count($community, 'class="card"'),
+]);
 file_put_contents("$outDir/add.html", $addHtml);
 say('Now showing: '.$now['name']);
