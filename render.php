@@ -40,8 +40,20 @@ foreach ($defs as $i => $def) {
     try {
         $plugin = Plugin::create(array_merge($def, ['user_id' => $user->id, 'uuid' => (string) Str::uuid()]));
         if (($def['data_strategy'] ?? null) === 'polling') {
-            $plugin->updateDataPayload();
-            $plugin->refresh();
+            // Some data sources are slow to answer: retry before giving up.
+            for ($try = 1; $try <= 3; $try++) {
+                $plugin->updateDataPayload();
+                $plugin->refresh();
+                if (! empty($plugin->data_payload)) {
+                    break;
+                }
+                fwrite(STDERR, "retry $name (no data, attempt $try)\n");
+                sleep(3);
+            }
+            if (empty($plugin->data_payload)) {
+                fwrite(STDERR, "skip  $name (its data source didn't answer)\n");
+                continue;
+            }
         }
         $markup = $plugin->render(device: $device);
         if (str_contains($markup, 'TRMNL_SKIP_DISPLAY')) {
