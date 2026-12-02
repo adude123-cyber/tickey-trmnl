@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["plugins.json", "render.php", ".github/workflows/render.yml"]
+    paths: ["plugins.json", "screens.yml", "render.php", ".github/workflows/render.yml"]
 
 permissions:
   contents: write   # keepalive below
@@ -75,7 +75,7 @@ jobs:
       - name: Render screens
         run: |
           export PUPPETEER_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
-          php render.php "$PWD/larapaper" plugins.json site "$BASE_URL"
+          php render.php "$PWD/larapaper" site "$BASE_URL"
           grep -hE "WARNING|ERROR" larapaper/storage/logs/*.log 2>/dev/null | cut -c1-400 | tail -5 || true
 
       - uses: actions/upload-pages-artifact@v3

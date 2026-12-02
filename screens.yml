@@ -1,0 +1,23 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  Tickey screens — edit this file right here on github.com, then click
+#  "Commit changes". New screens show up on the X4 within about 30 minutes.
+#  Progress: the "Actions" tab. Result: https://adude123-cyber.github.io/tickey-trmnl/
+# ─────────────────────────────────────────────────────────────────────────────
+
+# How long each screen stays up before the next one (minutes, 5 or more).
+minutes_per_screen: 30
+
+# Community plugins to show (after the ones in plugins.json).
+#
+# 1. Find a plugin: https://bnussbau.github.io/trmnl-recipe-catalog/
+# 2. Add a line below with its name, e.g.   - plugin: Monkey Island Quotes
+# 3. If the plugin has settings (location, team, stock symbol, ...), add them
+#    underneath like the commented example.
+#
+# Lines starting with # are ignored. Keep the two-space indents.
+catalog:
+  - plugin: Killed by Google
+  # - plugin: Monkey Island Quotes
+  # - plugin: Some Plugin With Settings
+  #   settings:
+  #     city: Seattle

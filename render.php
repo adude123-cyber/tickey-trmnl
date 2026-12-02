@@ -1,14 +1,18 @@
 <?php
-// Render every plugin in plugins.json with LaraPaper and write a static TRMNL API site.
-// Usage: php render.php /path/to/larapaper plugins.json out_dir base_url
+// Render Tickey's TRMNL screens with LaraPaper and write a static TRMNL API site.
+// Usage: php render.php /path/to/larapaper out_dir base_url
+//
+// Screens come from two places, shown in this order:
+//   plugins.json  - plugins exported from a LaraPaper editor (publish.sh)
+//   screens.yml   - community catalog plugins added by name (edit on github.com)
 //
 // The site works with TRMNL firmware pointed at base_url:
 //   GET {base}/api/setup    -> static pairing reply
-//   GET {base}/api/display  -> the screen for this time slot (rotates through the plugins)
+//   GET {base}/api/display  -> the screen for this time slot (rotates through all screens)
 
-[$_, $root, $pluginsFile, $outDir, $baseUrl] = $argv + [null, null, 'plugins.json', 'site', ''];
+[$_, $root, $outDir, $baseUrl] = $argv + [null, null, 'site', ''];
 $baseUrl = rtrim($baseUrl, '/');
-$slotMinutes = (int) (getenv('SLOT_MINUTES') ?: 30);
+$here = __DIR__;
 
 require $root.'/vendor/autoload.php';
 $app = require $root.'/bootstrap/app.php';
@@ -19,10 +23,20 @@ use App\Models\Device;
 use App\Models\DeviceModel;
 use App\Models\Plugin;
 use App\Models\User;
+use App\Services\PluginImportService;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Symfony\Component\Yaml\Yaml;
 
-$defs = json_decode(file_get_contents($pluginsFile), true)['plugins'] ?? [];
+function say(string $s): void
+{
+    fwrite(STDERR, $s."\n");
+}
+
+$screensCfg = is_file("$here/screens.yml") ? (Yaml::parseFile("$here/screens.yml") ?? []) : [];
+$slotMinutes = max(5, (int) ($screensCfg['minutes_per_screen'] ?? (getenv('SLOT_MINUTES') ?: 30)));
+
 @mkdir("$outDir/api", 0777, true);
 @mkdir("$outDir/screens", 0777, true);
 
@@ -35,11 +49,12 @@ $device = Device::firstOrCreate(['mac_address' => '00:00:00:00:00:01'], [
 
 $stamp = gmdate('YmdHi');
 $screens = [];
-foreach ($defs as $i => $def) {
-    $name = $def['name'] ?? "plugin $i";
+$problems = [];
+
+$render = function (Plugin $plugin, string $name) use (&$screens, &$problems, $device, $outDir, $stamp) {
+    $n = count($screens) + count($problems);
     try {
-        $plugin = Plugin::create(array_merge($def, ['user_id' => $user->id, 'uuid' => (string) Str::uuid()]));
-        if (($def['data_strategy'] ?? null) === 'polling') {
+        if ($plugin->data_strategy === 'polling' && $plugin->polling_url) {
             // Some data sources are slow to answer: retry before giving up.
             for ($try = 1; $try <= 3; $try++) {
                 $plugin->updateDataPayload();
@@ -47,42 +62,111 @@ foreach ($defs as $i => $def) {
                 if (! empty($plugin->data_payload)) {
                     break;
                 }
-                fwrite(STDERR, "retry $name (no data, attempt $try)\n");
+                say("retry $name (no data, attempt $try)");
                 sleep(3);
             }
             if (empty($plugin->data_payload)) {
-                fwrite(STDERR, "skip  $name (its data source didn't answer)\n");
-                continue;
+                $problems[] = "$name: its data source didn't answer";
+                say("skip  $name (its data source didn't answer)");
+                return;
             }
         }
         $markup = $plugin->render(device: $device);
         if (str_contains($markup, 'TRMNL_SKIP_DISPLAY')) {
-            $payload = json_encode($plugin->data_payload);
-            fwrite(STDERR, "skip  $name (plugin asked not to be shown). data: ".Str::limit((string) $payload, 400)."\n");
-            continue;
+            $problems[] = "$name: the plugin chose not to show anything (often missing settings)";
+            say("skip  $name (plugin asked not to be shown). data: ".Str::limit((string) json_encode($plugin->data_payload), 300));
+            return;
         }
         GenerateScreenJob::dispatchSync($device->id, $plugin->id, $markup, null);
         $plugin->refresh();
         $src = "images/generated/{$plugin->current_image}.png";
         if (! $plugin->current_image || ! Storage::disk('public')->exists($src)) {
-            fwrite(STDERR, "fail  $name (no image)\n");
-            continue;
+            $problems[] = "$name: no image was produced";
+            say("fail  $name (no image)");
+            return;
         }
-        $file = sprintf('%02d-%s-%s.png', $i, Str::slug($name), $stamp);
+        $file = sprintf('%02d-%s-%s.png', $n, Str::slug($name) ?: 'screen', $stamp);
         copy(Storage::disk('public')->path($src), "$outDir/screens/$file");
         $screens[] = ['name' => $name, 'file' => $file];
-        fwrite(STDERR, "ok    $name -> $file\n");
+        say("ok    $name -> $file");
     } catch (Throwable $e) {
-        fwrite(STDERR, "fail  $name: ".Str::limit($e->getMessage(), 300)."\n");
+        $problems[] = "$name: ".Str::limit($e->getMessage(), 200);
+        say("fail  $name: ".Str::limit($e->getMessage(), 300));
+    }
+};
+
+// 1. Plugins exported from the LaraPaper editor.
+$defs = is_file("$here/plugins.json") ? (json_decode(file_get_contents("$here/plugins.json"), true)['plugins'] ?? []) : [];
+foreach ($defs as $def) {
+    try {
+        $plugin = Plugin::create(array_merge($def, ['user_id' => $user->id, 'uuid' => (string) Str::uuid()]));
+    } catch (Throwable $e) {
+        $problems[] = ($def['name'] ?? 'plugin').': '.Str::limit($e->getMessage(), 200);
+        continue;
+    }
+    $render($plugin, $def['name'] ?? 'Plugin');
+}
+
+// 2. Community catalog plugins listed in screens.yml.
+$wanted = $screensCfg['catalog'] ?? [];
+if ($wanted) {
+    $catalog = [];
+    try {
+        $catalog = Yaml::parse(Http::timeout(30)->get(config('app.catalog_url'))->throw()->body()) ?? [];
+    } catch (Throwable $e) {
+        say('Could not download the plugin catalog: '.$e->getMessage());
+    }
+    $importer = app(PluginImportService::class);
+    foreach ($wanted as $entry) {
+        $key = trim(is_array($entry) ? (string) ($entry['plugin'] ?? '') : (string) $entry);
+        $settings = is_array($entry) ? (array) ($entry['settings'] ?? []) : [];
+        if ($key === '') {
+            continue;
+        }
+        $info = $catalog[$key] ?? null;
+        if (! $info) {
+            // Accept the plugin's display name too.
+            foreach ($catalog as $k => $v) {
+                if (strcasecmp($v['name'] ?? '', $key) === 0) {
+                    $info = $v;
+                    break;
+                }
+            }
+        }
+        if (! $info || empty($info['trmnlp']['zip_url'])) {
+            $problems[] = "$key: not found in the catalog (check the spelling)";
+            say("fail  $key (not in catalog)");
+            continue;
+        }
+        $name = $info['name'] ?? $key;
+        try {
+            $plugin = $importer->importFromUrl(
+                $info['trmnlp']['zip_url'],
+                $user,
+                $info['trmnlp']['zip_entry_path'] ?? null,
+                $info['byos']['byos_laravel']['renderer'] ?? null,
+                $info['logo_url'] ?? null,
+                true,
+            );
+            if ($settings) {
+                $plugin->configuration = array_merge((array) ($plugin->configuration ?? []), $settings);
+                $plugin->save();
+            }
+        } catch (Throwable $e) {
+            $problems[] = "$name: couldn't install (".Str::limit($e->getMessage(), 150).')';
+            say("fail  $name (install): ".Str::limit($e->getMessage(), 300));
+            continue;
+        }
+        $render($plugin, $name);
     }
 }
 
 if (! $screens) {
-    fwrite(STDERR, "No screens rendered\n");
+    say('No screens rendered');
     exit(1);
 }
 
-// Which screen is up now: rotate by time slot, so each plugin gets its turn.
+// Which screen is up now: rotate by time slot, so each screen gets its turn.
 $slot = intdiv(time(), $slotMinutes * 60) % count($screens);
 $now = $screens[$slot];
 $display = [
@@ -97,23 +181,30 @@ $display = [
 ];
 file_put_contents("$outDir/api/display", json_encode($display, JSON_UNESCAPED_SLASHES));
 file_put_contents("$outDir/api/display.json", json_encode($display, JSON_UNESCAPED_SLASHES));
-$setup = [
+file_put_contents("$outDir/api/setup", json_encode([
     'status' => 200,
     'api_key' => 'tickey-public',
     'friendly_id' => 'TICKEY',
     'image_url' => "$baseUrl/screens/{$now['file']}",
     'message' => 'Tickey cloud screens',
-];
-file_put_contents("$outDir/api/setup", json_encode($setup, JSON_UNESCAPED_SLASHES));
+], JSON_UNESCAPED_SLASHES));
 
-// A small gallery page.
+// Gallery page, with anything that went wrong listed at the top.
+$e = fn ($s) => htmlspecialchars((string) $s);
 $items = '';
 foreach ($screens as $s) {
-    $items .= '<figure><img src="screens/'.htmlspecialchars($s['file']).'" alt=""><figcaption>'.htmlspecialchars($s['name']).'</figcaption></figure>';
+    $badge = $s === $now ? ' <b>(on screen now)</b>' : '';
+    $items .= '<figure><img src="screens/'.$e($s['file']).'" alt=""><figcaption>'.$e($s['name']).$badge.'</figcaption></figure>';
 }
+$warn = '';
+if ($problems) {
+    $warn = '<div class="warn"><b>Needs attention:</b><ul>'.implode('', array_map(fn ($p) => '<li>'.$e($p).'</li>', $problems)).'</ul></div>';
+}
+$repo = getenv('GITHUB_REPOSITORY') ?: '';
+$edit = $repo ? '<p><a href="https://github.com/'.$e($repo).'/edit/main/screens.yml">✏️ Add or remove screens</a> · <a href="https://bnussbau.github.io/trmnl-recipe-catalog/">Browse plugins</a></p>' : '';
 $html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tickey screens</title>'
-    .'<style>body{font:15px system-ui;margin:24px;background:#f3f2ee;color:#1c1c1e}img{width:100%;max-width:800px;border:1px solid #ccc;background:#fff}figure{margin:0 0 24px}</style>'
-    .'<h1>Tickey screens</h1><p>Updated '.gmdate('Y-m-d H:i').' UTC · now showing: '.htmlspecialchars($now['name']).'</p>'.$items;
+    .'<style>body{font:15px system-ui;margin:24px auto;max-width:840px;padding:0 16px;background:#f3f2ee;color:#1c1c1e}img{width:100%;border:1px solid #ccc;background:#fff;border-radius:8px}figure{margin:0 0 28px}figcaption{margin-top:6px}.warn{background:#fff3cd;border:1px solid #e6c65c;border-radius:10px;padding:10px 14px;margin:16px 0}a{color:inherit}</style>'
+    .'<h1>Tickey screens</h1><p>Updated '.gmdate('Y-m-d H:i').' UTC · '.count($screens).' screens, '.$slotMinutes.' min each</p>'.$edit.$warn.$items;
 file_put_contents("$outDir/index.html", $html);
 touch("$outDir/.nojekyll");
-fwrite(STDERR, 'Now showing: '.$now['name']."\n");
+say('Now showing: '.$now['name']);
