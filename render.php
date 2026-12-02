@@ -59,13 +59,15 @@ $render = function (Plugin $plugin, string $name) use (&$screens, &$problems, $d
             for ($try = 1; $try <= 3; $try++) {
                 $plugin->updateDataPayload();
                 $plugin->refresh();
-                if (! empty($plugin->data_payload)) {
+                $payload = $plugin->data_payload;
+                if (! empty($payload) && ! (is_array($payload) && isset($payload['error']) && count($payload) === 1)) {
                     break;
                 }
                 say("retry $name (no data, attempt $try)");
                 sleep(3);
             }
-            if (empty($plugin->data_payload)) {
+            $payload = $plugin->data_payload;
+            if (empty($payload) || (is_array($payload) && isset($payload['error']) && count($payload) === 1)) {
                 $problems[] = "$name: its data source didn't answer";
                 say("skip  $name (its data source didn't answer)");
                 return;
@@ -148,6 +150,8 @@ if ($wanted) {
                 $info['logo_url'] ?? null,
                 true,
             );
+            // The importer attaches a temporary field that isn't a database column.
+            $plugin->offsetUnset('trmnlp_yaml');
             if ($settings) {
                 $plugin->configuration = array_merge((array) ($plugin->configuration ?? []), $settings);
                 $plugin->save();
