@@ -22,3 +22,4 @@ catalog:
   #   settings:
   #     city: Seattle
   - plugin: "a-mnich-trmnl-monkey-island-quotes"
+  - plugin: "brwoodside-trmnl-flight-tracker"
