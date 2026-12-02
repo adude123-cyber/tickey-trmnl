@@ -76,6 +76,7 @@ jobs:
         run: |
           export PUPPETEER_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
           php render.php "$PWD/larapaper" plugins.json site "$BASE_URL"
+          grep -hE "WARNING|ERROR" larapaper/storage/logs/*.log 2>/dev/null | cut -c1-400 | tail -5 || true
 
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -45,7 +45,8 @@ foreach ($defs as $i => $def) {
         }
         $markup = $plugin->render(device: $device);
         if (str_contains($markup, 'TRMNL_SKIP_DISPLAY')) {
-            fwrite(STDERR, "skip  $name (plugin asked not to be shown)\n");
+            $payload = json_encode($plugin->data_payload);
+            fwrite(STDERR, "skip  $name (plugin asked not to be shown). data: ".Str::limit((string) $payload, 400)."\n");
             continue;
         }
         GenerateScreenJob::dispatchSync($device->id, $plugin->id, $markup, null);
