@@ -115,9 +115,9 @@
                 ]
             },
             "configuration": {
-                "location_name": "New York, NY",
-                "latitude": "40.24",
-                "longitude": "-74.03",
+                "location_name": "Seattle, WA",
+                "latitude": "47.61",
+                "longitude": "-122.33",
                 "temperature_unit": "fahrenheit",
                 "wind_speed_unit": "kmh",
                 "precipitation_unit": "mm",
