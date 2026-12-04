@@ -41,6 +41,14 @@ $slotMinutes = max(1, (int) ($screensCfg['minutes_per_screen'] ?? (getenv('SLOT_
 @mkdir("$outDir/screens", 0777, true);
 
 $user = User::firstOrCreate(['email' => 'cloud@tickey.local'], ['name' => 'Tickey', 'password' => bcrypt(Str::random(32))]);
+// Time zone for every plugin (clocks, departure times, "updated at").
+$tz = (string) ($screensCfg['timezone'] ?? 'America/Los_Angeles');
+if (! in_array($tz, timezone_identifiers_list(), true)) {
+    $tz = 'America/Los_Angeles';
+}
+$user->timezone = $tz;
+$user->save();
+say("Time zone: $tz");
 $model = DeviceModel::where('name', 'og_plus')->first() ?? DeviceModel::where('width', 800)->first();
 $device = Device::firstOrCreate(['mac_address' => '00:00:00:00:00:01'], [
     'name' => 'Tickey cloud', 'friendly_id' => 'TICKEY', 'api_key' => Str::random(22), 'user_id' => $user->id,

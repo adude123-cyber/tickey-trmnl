@@ -7,6 +7,9 @@
 # How long each screen stays up before the next one (minutes, 1 or more).
 minutes_per_screen: 1
 
+# Your time zone (for clocks and departure times). Seattle = America/Los_Angeles.
+timezone: America/Los_Angeles
+
 # Community plugins to show (after the ones in plugins.json).
 #
 # 1. Find a plugin: https://bnussbau.github.io/trmnl-recipe-catalog/
