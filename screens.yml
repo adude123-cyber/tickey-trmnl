@@ -34,3 +34,4 @@ catalog:
       lat_lon: "47.5,-122.3"   # Seattle, rounded (~10 km)
       location_label: Seattle
       radius_nm: 20
+  - trmnl: 131760  # Daily New Yorker Cartoon
