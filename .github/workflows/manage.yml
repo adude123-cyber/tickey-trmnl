@@ -19,7 +19,7 @@ jobs:
   manage:
     if: >-
       github.event.issue.user.login == github.repository_owner &&
-      (startsWith(github.event.issue.title, 'Add plugin:') || startsWith(github.event.issue.title, 'Remove plugin:'))
+      (startsWith(github.event.issue.title, 'Add plugin:') || startsWith(github.event.issue.title, 'Remove plugin:') || startsWith(github.event.issue.title, 'Show now:'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +39,13 @@ jobs:
           out = open(os.environ["GITHUB_OUTPUT"], "a")
           if not re.fullmatch(r"[\w .,'&()+/!:-]{1,80}", name):
               out.write("msg=That plugin name has unexpected characters, so I left it alone.\n"); sys.exit(0)
+          if action == "show now":
+              import time
+              json_line = '{"name": ' + __import__("json").dumps(name) + ', "at": ' + str(int(time.time() * 1000)) + '}'
+              open("now.json", "w").write(json_line + "\n")
+              out.write(f"msg=Switching to **{name}** — ready in about a minute. Press the X4's button to refresh.\n")
+              out.write("changed=true\nkind=show\n")
+              sys.exit(0)
           lines = open("screens.yml").read().split("\n")
           def entry_name(line):
               t = re.match(r"\s*-\s*trmnl:\s*(\d+)", line)
@@ -90,14 +97,14 @@ jobs:
         run: |
           git config user.name "tickey-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add screens.yml
+          git add screens.yml now.json 2>/dev/null || git add screens.yml
           git commit -qm "$TITLE"
           # Another change may have landed meanwhile: rebase and retry.
           for i in 1 2 3 4 5; do
             git pull -q --rebase && git push -q && break
             sleep $((i * 3))
           done
-          gh workflow run render.yml
+          if [ "${{ steps.edit.outputs.kind }}" = "show" ]; then gh workflow run switch.yml; else gh workflow run render.yml; fi
 
       - name: Reply and close
         env:

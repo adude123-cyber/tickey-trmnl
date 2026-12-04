@@ -1,0 +1,69 @@
+name: Show a screen now
+
+# Fast path for the "Show now" buttons: re-publish the current site with a different
+# screen marked as current (no re-rendering). The next scheduled render keeps the pin
+# for one turn, then normal rotation resumes.
+on:
+  push:
+    branches: [main]
+    paths: ["now.json"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: render
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rebuild the site with the chosen screen
+        env:
+          BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          base = os.environ["BASE_URL"]
+          def get(path):
+              with urllib.request.urlopen(f"{base}/{path}?nocache={os.getpid()}", timeout=30) as r:
+                  return r.read()
+          pin = json.load(open("now.json"))
+          screens = json.loads(get("screens.json"))
+          chosen = next((s for s in screens if s["name"] == pin.get("name")), None)
+          if not chosen:
+              raise SystemExit(f"Screen {pin.get('name')!r} is not on the site")
+          os.makedirs("site/api", exist_ok=True)
+          os.makedirs("site/screens", exist_ok=True)
+          for s in screens:
+              open(f"site/screens/{s['file']}", "wb").write(get(f"screens/{s['file']}"))
+          for page in ("index.html", "add.html", "screens.json", "api/setup"):
+              try:
+                  open(f"site/{page}", "wb").write(get(page))
+              except Exception as e:  # noqa: BLE001
+                  print("could not copy", page, e)
+          old = json.loads(get("api/display"))
+          stem = chosen["file"].rsplit(".", 1)[0]
+          old.update(image_url=f"{base}/screens/{chosen['file']}", filename=f"{stem}-now")
+          for f in ("api/display", "api/display.json"):
+              open(f"site/{f}", "w").write(json.dumps(old))
+          open("site/.nojekyll", "w").close()
+          print("Now showing:", chosen["name"])
+          PY
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
