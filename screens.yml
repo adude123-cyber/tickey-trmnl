@@ -38,3 +38,7 @@ catalog:
       location_label: Seattle
       radius_nm: 20
   - trmnl: 131760  # Daily New Yorker Cartoon
+    css: >-
+      .caption-container{padding:4px 28px 18px;box-sizing:border-box}
+      .caption{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:1.3!important;margin:0!important;max-height:none!important}
+      .image-container{padding:14px 14px 6px}

@@ -71,8 +71,42 @@ try {
 } catch (Throwable) {
 }
 
+// Optional per-plugin style tweaks from screens.yml ("css:"), added after the plugin's own styles.
+function applyCss(Plugin $plugin, $css): void
+{
+    $css = trim((string) $css);
+    if ($css === '' || str_contains($css, '</style')) {
+        return;
+    }
+    $tag = "\n<style>$css</style>";
+    if (! empty($plugin->render_markup_shared)) {
+        $plugin->render_markup_shared .= $tag;
+    } else {
+        $plugin->render_markup = (string) $plugin->render_markup.$tag;
+    }
+    $plugin->save();
+}
+
 // Flight plugins using the free ADSB.lol feed get no routes or aircraft names from it.
 // Fill them in from adsbdb.com (free, no account) before the plugin's own script runs.
+// Distance (nm) from a point to the great-circle path between two airports.
+function crossTrackNm(float $lat, float $lon, float $lat1, float $lon1, float $lat2, float $lon2): float
+{
+    $R = 3440.065;  // earth radius, nm
+    $rad = M_PI / 180;
+    $d13 = 2 * asin(sqrt(sin(($lat - $lat1) * $rad / 2) ** 2 + cos($lat1 * $rad) * cos($lat * $rad) * sin(($lon - $lon1) * $rad / 2) ** 2));
+    $brg = fn ($la1, $lo1, $la2, $lo2) => atan2(sin(($lo2 - $lo1) * $rad) * cos($la2 * $rad),
+        cos($la1 * $rad) * sin($la2 * $rad) - sin($la1 * $rad) * cos($la2 * $rad) * cos(($lo2 - $lo1) * $rad));
+    $xt = asin(sin($d13) * sin($brg($lat1, $lon1, $lat, $lon) - $brg($lat1, $lon1, $lat2, $lon2)));
+    $at = acos(max(-1, min(1, cos($d13) / max(1e-9, cos($xt)))));
+    $d12 = 2 * asin(sqrt(sin(($lat2 - $lat1) * $rad / 2) ** 2 + cos($lat1 * $rad) * cos($lat2 * $rad) * sin(($lon2 - $lon1) * $rad / 2) ** 2));
+    if ($at > $d12 + 0.02) {  // beyond the destination: distance to the nearer airport instead
+        $d23 = 2 * asin(sqrt(sin(($lat - $lat2) * $rad / 2) ** 2 + cos($lat2 * $rad) * cos($lat * $rad) * sin(($lon - $lon2) * $rad / 2) ** 2));
+        return min($d13, $d23) * $R;
+    }
+    return abs($xt) * $R;
+}
+
 function enrichAdsb(array $payload): array
 {
     if (! isset($payload['ac']) || ! is_array($payload['ac'])) {
@@ -99,7 +133,16 @@ function enrichAdsb(array $payload): array
         $callsign = strtoupper(trim((string) ($row['flight'] ?? '')));
         if ($callsign !== '' && empty($row['orig_iata']) && empty($row['dest_iata'])) {
             $fr = $get('https://api.adsbdb.com/v0/callsign/'.rawurlencode($callsign))['flightroute'] ?? null;
-            if (is_array($fr)) {
+            // Only trust the route if this plane is actually near its path (flight numbers get
+            // reused, and the free database has stale routes).
+            $plausible = is_array($fr) && isset($row['lat'], $row['lon'], $fr['origin']['latitude'], $fr['destination']['latitude'])
+                && crossTrackNm((float) $row['lat'], (float) $row['lon'],
+                    (float) $fr['origin']['latitude'], (float) $fr['origin']['longitude'],
+                    (float) $fr['destination']['latitude'], (float) $fr['destination']['longitude']) <= 80;
+            if (is_array($fr) && ! $plausible) {
+                say("note  ignoring stale route for $callsign (".($fr['origin']['iata_code'] ?? '?').'→'.($fr['destination']['iata_code'] ?? '?').')');
+            }
+            if ($plausible) {
                 $row['orig_iata'] = $fr['origin']['iata_code'] ?? ($fr['origin']['icao_code'] ?? null);
                 $row['dest_iata'] = $fr['destination']['iata_code'] ?? ($fr['destination']['icao_code'] ?? null);
                 if (empty($row['ownOp']) && ! empty($fr['airline']['name'])) {
@@ -327,6 +370,7 @@ if ($wanted) {
                 }
                 $plugin->name = $name;
                 $plugin->save();
+                applyCss($plugin, $entry['css'] ?? '');
             } catch (Throwable $e) {
                 $problems[] = "$name: couldn't install (".Str::limit($e->getMessage(), 150).')';
                 say("fail  $name (install): ".Str::limit($e->getMessage(), 300));
@@ -369,6 +413,7 @@ if ($wanted) {
                 $plugin->configuration = array_merge((array) ($plugin->configuration ?? []), $settings);
                 $plugin->save();
             }
+            applyCss($plugin, is_array($entry) ? ($entry['css'] ?? '') : '');
         } catch (Throwable $e) {
             $problems[] = "$name: couldn't install (".Str::limit($e->getMessage(), 150).')';
             say("fail  $name (install): ".Str::limit($e->getMessage(), 300));
