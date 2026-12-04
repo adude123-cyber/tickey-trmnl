@@ -109,24 +109,29 @@ $render = function (Plugin $plugin, string $name, ?string $catalogName = null)
         if ($plugin->data_strategy === 'polling' && $plugin->polling_url) {
             // Fetch, and keep re-asking for any parts that failed (slow or rate-limited APIs),
             // combining the good parts across attempts. Then shape the data with the plugin's script.
-            $merged = null;
-            for ($try = 1; $try <= 5; $try++) {
-                $raw = $plugin->fetchPollingPayload();
-                if ($merged === null || $failedParts($merged) === ['*']) {
-                    $merged = $raw;
-                } elseif (is_array($raw)) {
-                    foreach ($failedParts($merged) as $k) {
-                        if (isset($raw[$k]) && ! $failedParts([$k => $raw[$k]])) {
-                            $merged[$k] = $raw[$k];
-                        }
-                    }
-                }
-                $bad = $failedParts($merged);
-                if (! $bad) {
-                    break;
-                }
+            $merged = $plugin->fetchPollingPayload();
+            $urlLines = array_values(array_filter(array_map('trim', preg_split('/\R/', (string) $plugin->polling_url))));
+            for ($try = 1; $try <= 6 && ($bad = $failedParts($merged)); $try++) {
                 say("retry $name (missing: ".implode(',', $bad).", attempt $try)");
-                sleep(3 * $try);  // back off: free APIs limit how fast you can ask
+                sleep(2 * $try);  // back off: free APIs limit how fast you can ask
+                if ($bad === ['*'] || count($urlLines) < 2) {
+                    $merged = $plugin->fetchPollingPayload();
+                    continue;
+                }
+                // Multi-part data: re-ask only for the missing parts, one at a time.
+                foreach ($bad as $k) {
+                    $i = (int) substr($k, 4);
+                    if (! isset($urlLines[$i])) {
+                        continue;
+                    }
+                    $one = $plugin->replicate();
+                    $one->polling_url = $urlLines[$i];
+                    $part = $one->fetchPollingPayload();
+                    if (! $failedParts($part)) {
+                        $merged[$k] = $part;
+                    }
+                    sleep(1);
+                }
             }
             if ($failedParts($merged)) {
                 $stale("its data source didn't answer");
@@ -137,6 +142,33 @@ $render = function (Plugin $plugin, string $name, ?string $catalogName = null)
             $plugin->refresh();
             if ($plugin->transform_error) {
                 say("note  $name: data script problem: ".Str::limit((string) $plugin->transform_error, 200));
+            }
+            // Very large data can't be handed to the TRMNL-compatible template engine (128 KB limit).
+            // Keep only the fields the plugin's templates actually mention (a template can't show
+            // anything it doesn't name), which typically shrinks it a lot.
+            $size = strlen((string) json_encode($plugin->data_payload));
+            if ($size > 40000) {
+                $tpl = implode("\n", array_filter([$plugin->render_markup, $plugin->render_markup_shared,
+                    $plugin->render_markup_half_horizontal, $plugin->render_markup_half_vertical, $plugin->render_markup_quadrant]));
+                $prune = function ($v) use (&$prune, $tpl) {
+                    if (! is_array($v)) {
+                        return $v;
+                    }
+                    if (array_is_list($v)) {
+                        return array_map($prune, $v);
+                    }
+                    $out = [];
+                    foreach ($v as $k => $x) {
+                        if (str_contains($tpl, (string) $k)) {
+                            $out[$k] = $prune($x);
+                        }
+                    }
+                    return $out;
+                };
+                $slim = $prune($plugin->data_payload);
+                $plugin->data_payload = $slim;
+                $plugin->save();
+                say("note  $name: trimmed data from $size to ".strlen((string) json_encode($slim)).' bytes');
             }
         }
         try {
