@@ -119,8 +119,8 @@
                 "latitude": "47.61",
                 "longitude": "-122.33",
                 "temperature_unit": "fahrenheit",
-                "wind_speed_unit": "kmh",
-                "precipitation_unit": "mm",
+                "wind_speed_unit": "mph",
+                "precipitation_unit": "inch",
                 "force_light_mode": false
             },
             "markup_language": "liquid",
