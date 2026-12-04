@@ -51,43 +51,92 @@ $stamp = gmdate('YmdHi');
 $screens = [];
 $problems = [];
 
-$render = function (Plugin $plugin, string $name, ?string $catalogName = null) use (&$screens, &$problems, $device, $outDir, $stamp) {
+// Last published screens (name => file), so a screen whose data source is down this round
+// keeps showing its last good image instead of disappearing.
+$previous = [];
+try {
+    foreach (Http::timeout(15)->get("$baseUrl/screens.json")->json() ?? [] as $p) {
+        if (! empty($p['name']) && ! empty($p['file'])) {
+            $previous[$p['name']] = $p['file'];
+        }
+    }
+} catch (Throwable) {
+}
+
+// A payload failed if it (or any IDX_n part of a multi-URL plugin) is just an error.
+$isError = fn ($v): bool => is_array($v) && isset($v['error']) && count($v) === 1;
+$failedParts = function ($payload) use ($isError): array {
+    if (empty($payload)) {
+        return ['*'];
+    }
+    if (! is_array($payload)) {
+        return [];
+    }
+    if ($isError($payload)) {
+        return ['*'];
+    }
+    $bad = [];
+    foreach ($payload as $k => $v) {
+        if (is_string($k) && str_starts_with($k, 'IDX_') && $isError($v)) {
+            $bad[] = $k;
+        }
+    }
+    return $bad;
+};
+
+$render = function (Plugin $plugin, string $name, ?string $catalogName = null)
+    use (&$screens, &$problems, $device, $outDir, $stamp, $previous, $baseUrl, $failedParts) {
     $n = count($screens) + count($problems);
+    // Fall back to the last good image of this screen (if there is one).
+    $stale = function (string $why) use (&$screens, &$problems, $name, $catalogName, $previous, $baseUrl, $outDir): void {
+        $old = $previous[$name] ?? null;
+        if ($old) {
+            try {
+                $img = Http::timeout(20)->get("$baseUrl/screens/$old");
+                if ($img->successful() && strlen($img->body()) > 100) {
+                    file_put_contents("$outDir/screens/$old", $img->body());
+                    $screens[] = ['name' => $name, 'file' => $old, 'catalog' => $catalogName, 'stale' => true];
+                    say("keep  $name (showing last good screen: $why)");
+                    return;
+                }
+            } catch (Throwable) {
+            }
+        }
+        $problems[] = "$name: $why";
+        say("skip  $name ($why)");
+    };
     try {
         if ($plugin->data_strategy === 'polling' && $plugin->polling_url) {
-            // Some data sources are slow to answer: retry before giving up.
-            // A part failed if the payload (or any of its IDX_n parts, for multi-URL plugins) is an error.
-            $failed = function ($payload): bool {
-                if (empty($payload)) {
-                    return true;
-                }
-                if (! is_array($payload)) {
-                    return false;
-                }
-                if (isset($payload['error']) && count($payload) === 1) {
-                    return true;
-                }
-                foreach ($payload as $k => $v) {
-                    if (is_string($k) && str_starts_with($k, 'IDX_') && is_array($v) && isset($v['error']) && count($v) === 1) {
-                        return true;
+            // Fetch, and keep re-asking for any parts that failed (slow or rate-limited APIs),
+            // combining the good parts across attempts. Then shape the data with the plugin's script.
+            $merged = null;
+            for ($try = 1; $try <= 5; $try++) {
+                $raw = $plugin->fetchPollingPayload();
+                if ($merged === null || $failedParts($merged) === ['*']) {
+                    $merged = $raw;
+                } elseif (is_array($raw)) {
+                    foreach ($failedParts($merged) as $k) {
+                        if (isset($raw[$k]) && ! $failedParts([$k => $raw[$k]])) {
+                            $merged[$k] = $raw[$k];
+                        }
                     }
                 }
-                return false;
-            };
-            for ($try = 1; $try <= 4; $try++) {
-                $plugin->updateDataPayload();
-                $plugin->refresh();
-                if (! $failed($plugin->data_payload)) {
+                $bad = $failedParts($merged);
+                if (! $bad) {
                     break;
                 }
-                say("retry $name (incomplete data, attempt $try)");
-                sleep(4 * $try);  // back off: some free APIs limit how fast you can ask
+                say("retry $name (missing: ".implode(',', $bad).", attempt $try)");
+                sleep(3 * $try);  // back off: free APIs limit how fast you can ask
             }
-            $payload = $plugin->data_payload;
-            if (empty($payload) || (is_array($payload) && isset($payload['error']) && count($payload) === 1)) {
-                $problems[] = "$name: its data source didn't answer";
-                say("skip  $name (its data source didn't answer)");
+            if ($failedParts($merged)) {
+                $stale("its data source didn't answer");
                 return;
+            }
+            $attrs = (new ReflectionMethod(Plugin::class, 'transformedPayloadAttributes'))->invoke($plugin, $merged);
+            $plugin->update($attrs);
+            $plugin->refresh();
+            if ($plugin->transform_error) {
+                say("note  $name: data script problem: ".Str::limit((string) $plugin->transform_error, 200));
             }
         }
         try {
@@ -105,16 +154,14 @@ $render = function (Plugin $plugin, string $name, ?string $catalogName = null) u
             }
         }
         if (str_contains($markup, 'TRMNL_SKIP_DISPLAY')) {
-            $problems[] = "$name: the plugin chose not to show anything (often missing settings)";
-            say("skip  $name (plugin asked not to be shown). data: ".Str::limit((string) json_encode($plugin->data_payload), 300));
+            $stale('the plugin chose not to show anything (often missing settings)');
             return;
         }
         GenerateScreenJob::dispatchSync($device->id, $plugin->id, $markup, null);
         $plugin->refresh();
         $src = "images/generated/{$plugin->current_image}.png";
         if (! $plugin->current_image || ! Storage::disk('public')->exists($src)) {
-            $problems[] = "$name: no image was produced";
-            say("fail  $name (no image)");
+            $stale('no image was produced');
             return;
         }
         $file = sprintf('%02d-%s-%s.png', $n, Str::slug($name) ?: 'screen', $stamp);
@@ -122,8 +169,7 @@ $render = function (Plugin $plugin, string $name, ?string $catalogName = null) u
         $screens[] = ['name' => $name, 'file' => $file, 'catalog' => $catalogName];
         say("ok    $name -> $file");
     } catch (Throwable $e) {
-        $problems[] = "$name: ".Str::limit($e->getMessage(), 200);
-        say("fail  $name: ".Str::limit($e->getMessage(), 300));
+        $stale(Str::limit($e->getMessage(), 200));
     }
 };
 
@@ -250,6 +296,7 @@ $display = [
     'special_function' => 'sleep',
 ];
 file_put_contents("$outDir/api/display", json_encode($display, JSON_UNESCAPED_SLASHES));
+file_put_contents("$outDir/screens.json", json_encode(array_map(fn ($x) => ['name' => $x['name'], 'file' => $x['file']], $screens), JSON_UNESCAPED_SLASHES));
 file_put_contents("$outDir/api/display.json", json_encode($display, JSON_UNESCAPED_SLASHES));
 file_put_contents("$outDir/api/setup", json_encode([
     'status' => 200,
@@ -268,7 +315,7 @@ function issueUrl(string $repo, string $title, string $body): string
 }
 $items = '';
 foreach ($screens as $s) {
-    $badge = $s === $now ? ' <b>(on screen now)</b>' : '';
+    $badge = ($s === $now ? ' <b>(on screen now)</b>' : '').(! empty($s['stale']) ? ' <i>(last good copy: its data source was down)</i>' : '');
     $rm = ($repo && $s['catalog']) ? ' · <a class="btn" href="add.html#remove='.rawurlencode($s['catalog']).'">Remove</a>' : '';
     $items .= '<figure><img src="screens/'.$e($s['file']).'" alt=""><figcaption>'.$e($s['name']).$badge.$rm.'</figcaption></figure>';
 }

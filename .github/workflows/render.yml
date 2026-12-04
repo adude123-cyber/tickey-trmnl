@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["plugins.json", "screens.yml", "render.php", "add.html.tpl", ".github/workflows/render.yml"]
+    paths: ["plugins.json", "screens.yml", "render.php", "add.html.tpl", "transform_runner.py", ".github/workflows/render.yml"]
 
 permissions:
   contents: write   # keepalive below
@@ -82,6 +82,10 @@ jobs:
           echo "HTTP_CLIENT_TIMEOUT=25" >> .env
           echo "TRMNL_LIQUID_ENABLED=true" >> .env
           echo "TRMNL_LIQUID_PATH=$HOME/bin/trmnl-liquid-cli" >> .env
+          # Plugins' data scripts (Python and Node) run through transform_runner.py.
+          echo "TRANSFORM_PROVIDER=http" >> .env
+          echo "TRANSFORM_RUNNER_URL=http://127.0.0.1:8787" >> .env
+          echo "TRANSFORM_TIMEOUT_SECONDS=25" >> .env
           echo "DB_DATABASE=$PWD/database/cloud.sqlite" >> .env
           rm -f database/cloud.sqlite && touch database/cloud.sqlite
           php artisan key:generate --force
@@ -91,6 +95,9 @@ jobs:
 
       - name: Render screens
         run: |
+          python3 transform_runner.py &
+          sleep 1
+          curl -sf http://127.0.0.1:8787/manifest
           export PUPPETEER_EXECUTABLE_PATH="$(command -v google-chrome || command -v chromium)"
           php render.php "$PWD/larapaper" site "$BASE_URL"
           grep -hE "WARNING|ERROR" larapaper/storage/logs/*.log 2>/dev/null | cut -c1-400 | tail -5 || true
