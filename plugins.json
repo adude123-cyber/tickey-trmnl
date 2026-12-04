@@ -128,7 +128,7 @@
             "transform_language": null,
             "framework_version": null,
             "dark_mode": false,
-            "no_bleed": false,
+            "no_bleed": true,
             "preferred_renderer": null,
             "plugin_type": "recipe",
             "icon_url": null,
