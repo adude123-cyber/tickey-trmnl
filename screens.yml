@@ -4,8 +4,8 @@
 #  Progress: the "Actions" tab. Result: https://adude123-cyber.github.io/tickey-trmnl/
 # ─────────────────────────────────────────────────────────────────────────────
 
-# How long each screen stays up before the next one (minutes, 5 or more).
-minutes_per_screen: 5
+# How long each screen stays up before the next one (minutes, 1 or more).
+minutes_per_screen: 1
 
 # Community plugins to show (after the ones in plugins.json).
 #

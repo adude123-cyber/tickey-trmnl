@@ -35,7 +35,7 @@ function say(string $s): void
 }
 
 $screensCfg = is_file("$here/screens.yml") ? (Yaml::parseFile("$here/screens.yml") ?? []) : [];
-$slotMinutes = max(5, (int) ($screensCfg['minutes_per_screen'] ?? (getenv('SLOT_MINUTES') ?: 30)));
+$slotMinutes = max(1, (int) ($screensCfg['minutes_per_screen'] ?? (getenv('SLOT_MINUTES') ?: 30)));
 
 @mkdir("$outDir/api", 0777, true);
 @mkdir("$outDir/screens", 0777, true);
