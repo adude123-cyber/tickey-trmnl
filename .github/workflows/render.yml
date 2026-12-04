@@ -22,6 +22,7 @@ env:
   LARAPAPER_REPO: https://github.com/usetrmnl/larapaper.git
   LARAPAPER_COMMIT: 93d0f64355bd94d176fd898def27793c113c0036
   BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+  WORKER_URL: https://tickey-trmnl.tickey-x4.workers.dev
 
 jobs:
   render:

@@ -2,6 +2,7 @@
 // "Show now": publish a screen as the current one (one click with the key from the Add page).
 (() => {
   const REPO = "{{REPO}}";
+  const WORKER = "{{WORKER}}";
   const API = "https://api.github.com/repos/" + REPO + "/contents/now.json";
   const toast = (t) => { const el = document.getElementById("toast"); el.textContent = t; el.classList.add("on"); setTimeout(() => el.classList.remove("on"), 5000); };
   const token = () => { try { return localStorage.getItem("tickey_gh") || ""; } catch (e) { return ""; } };
@@ -13,6 +14,18 @@
       return;
     }
     btn.disabled = true; btn.textContent = "…";
+    // Fast path: tell the Cloudflare Worker directly (instant).
+    if (WORKER) {
+      try {
+        const r = await fetch(WORKER + "/api/show", { method: "POST",
+          headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+        if (r.ok) {
+          toast(name + " is up next. It appears within a minute, or press the X4's button to see it now.");
+          btn.textContent = "✓ Showing"; return;
+        }
+        if (r.status === 403) throw new Error("GitHub refused the key — set it up again on the Add page.");
+      } catch (e) { if (String(e.message).includes("refused")) { toast(e.message); btn.disabled = false; btn.textContent = "Show now"; return; } }
+    }
     const h = { Authorization: "Bearer " + token(), Accept: "application/vnd.github+json" };
     try {
       const g = await fetch(API + "?ref=main&t=" + Date.now(), { headers: h, cache: "no-store" });

@@ -5,3 +5,7 @@ compatibility_date = "2025-06-01"
 [vars]
 SITE = "https://adude123-cyber.github.io/tickey-trmnl"
 RAW = "https://raw.githubusercontent.com/adude123-cyber/tickey-trmnl/main"
+
+[[kv_namespaces]]
+binding = "PIN"
+id = "cdacee22cc554ba0876b1d1c1cb5b39c"

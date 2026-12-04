@@ -370,7 +370,7 @@ $edit = $repo ? '<p><a class="btn primary" href="add.html">＋ Browse &amp; add 
 $html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tickey screens</title>'
     .'<style>body{font:15px system-ui;margin:24px auto;max-width:840px;padding:0 16px;background:#f3f2ee;color:#1c1c1e}img{width:100%;border:1px solid #ccc;background:#fff;border-radius:8px}figure{margin:0 0 28px}figcaption{margin-top:6px}.btn{display:inline-block;padding:4px 12px;border:1px solid #1c1c1e;border-radius:999px;text-decoration:none;font-weight:600;font-size:14px}.primary{background:#1c1c1e;color:#fff!important;padding:8px 16px}button.btn{background:#fff;cursor:pointer;font:inherit;font-weight:600;font-size:14px}#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1c1c1e;color:#fff;padding:10px 18px;border-radius:999px;font-weight:600;opacity:0;transition:.2s;max-width:90vw}#toast.on{opacity:1}.warn{background:#fff3cd;border:1px solid #e6c65c;border-radius:10px;padding:10px 14px;margin:16px 0}a{color:inherit}</style>'
     .'<h1>Tickey screens</h1><p>Updated '.gmdate('Y-m-d H:i').' UTC · '.count($screens).' screens, '.$slotMinutes.' min each</p>'.$edit.$warn.$items
-    .'<div id="toast"></div>'.str_replace('{{REPO}}', $e($repo), file_get_contents("$here/show.js.tpl"));
+    .'<div id="toast"></div>'.strtr(file_get_contents("$here/show.js.tpl"), ['{{REPO}}' => $e($repo), '{{WORKER}}' => $e((string) getenv('WORKER_URL'))]);
 file_put_contents("$outDir/index.html", $html);
 touch("$outDir/.nojekyll");
 
