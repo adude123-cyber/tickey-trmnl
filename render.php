@@ -139,15 +139,17 @@ function enrichAdsb(array $payload): array
                 && crossTrackNm((float) $row['lat'], (float) $row['lon'],
                     (float) $fr['origin']['latitude'], (float) $fr['origin']['longitude'],
                     (float) $fr['destination']['latitude'], (float) $fr['destination']['longitude']) <= 80;
+            // The airline comes from the flight number's prefix (reliable even when the route is stale).
+            if (is_array($fr) && ! empty($fr['airline']['name']) && preg_match('/^[A-Z]{3}\d/', $callsign)) {
+                $row['ownOp'] = $fr['airline']['name'];
+                $row['_airline_set'] = true;
+            }
             if (is_array($fr) && ! $plausible) {
                 say("note  ignoring stale route for $callsign (".($fr['origin']['iata_code'] ?? '?').'→'.($fr['destination']['iata_code'] ?? '?').')');
             }
             if ($plausible) {
                 $row['orig_iata'] = $fr['origin']['iata_code'] ?? ($fr['origin']['icao_code'] ?? null);
                 $row['dest_iata'] = $fr['destination']['iata_code'] ?? ($fr['destination']['icao_code'] ?? null);
-                if (empty($row['ownOp']) && ! empty($fr['airline']['name'])) {
-                    $row['ownOp'] = $fr['airline']['name'];
-                }
                 $filled++;
             }
         }
@@ -161,11 +163,14 @@ function enrichAdsb(array $payload): array
                 if (empty($row['r']) && ! empty($ac['registration'])) {
                     $row['r'] = $ac['registration'];
                 }
-                if (empty($row['ownOp']) && ! empty($ac['registered_owner'])) {
+                // Registered owner is often a bank, lessor or manufacturer: only for private planes.
+                if (empty($row['ownOp']) && empty($row['_airline_set']) && ! empty($ac['registered_owner'])
+                    && ! preg_match('/^[A-Z]{3}\d/', $callsign)) {
                     $row['ownOp'] = $ac['registered_owner'];
                 }
             }
         }
+        unset($row['_airline_set']);
         unset($row);
     }
     say("note  flight data: added routes for $filled aircraft from adsbdb.com");
