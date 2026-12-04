@@ -67,12 +67,23 @@ jobs:
       - name: Install trmnl-liquid (TRMNL-compatible template engine)
         run: |
           mkdir -p "$HOME/bin"
-          if [ ! -x "$HOME/bin/trmnl-liquid-cli" ]; then
-            docker create --name tl bnussbau/trmnl-liquid-cli:0.2.0 >/dev/null
-            docker cp tl:/usr/local/bin/trmnl-liquid-cli "$HOME/bin/trmnl-liquid-cli"
-            docker rm tl >/dev/null
+          docker pull -q bnussbau/trmnl-liquid-cli:0.2.0 >/dev/null
+          docker create --name tl bnussbau/trmnl-liquid-cli:0.2.0 >/dev/null
+          docker cp tl:/usr/local/bin/trmnl-liquid-cli "$HOME/bin/trmnl-liquid-cli.bin"
+          docker rm tl >/dev/null
+          file "$HOME/bin/trmnl-liquid-cli.bin" || true
+          # The binary is built for Alpine (musl); give it that runtime.
+          sudo apt-get install -y -qq musl >/dev/null 2>&1 || true
+          if "$HOME/bin/trmnl-liquid-cli.bin" --help >/dev/null 2>&1; then
+            ln -sf "$HOME/bin/trmnl-liquid-cli.bin" "$HOME/bin/trmnl-liquid-cli"
+            echo "trmnl-liquid: native"
+          else
+            # Fall back to running it in its own container.
+            printf '#!/bin/sh\nexec docker run --rm -i bnussbau/trmnl-liquid-cli:0.2.0 trmnl-liquid-cli "$@"\n' > "$HOME/bin/trmnl-liquid-cli"
+            chmod +x "$HOME/bin/trmnl-liquid-cli"
+            echo "trmnl-liquid: via docker"
           fi
-          "$HOME/bin/trmnl-liquid-cli" --help >/dev/null 2>&1 || true
+          "$HOME/bin/trmnl-liquid-cli" --help 2>&1 | head -5 || true
 
       - name: Prepare a fresh database
         working-directory: larapaper
