@@ -71,6 +71,64 @@ try {
 } catch (Throwable) {
 }
 
+// Flight plugins using the free ADSB.lol feed get no routes or aircraft names from it.
+// Fill them in from adsbdb.com (free, no account) before the plugin's own script runs.
+function enrichAdsb(array $payload): array
+{
+    if (! isset($payload['ac']) || ! is_array($payload['ac'])) {
+        return $payload;
+    }
+    static $cache = [];
+    $get = function (string $url) use (&$cache) {
+        if (! array_key_exists($url, $cache)) {
+            try {
+                $r = Http::timeout(6)->get($url);
+                $cache[$url] = $r->successful() ? ($r->json('response') ?? null) : null;
+            } catch (Throwable) {
+                $cache[$url] = null;
+            }
+        }
+        return $cache[$url];
+    };
+    // Closest aircraft first (ADSB.lol gives distance as "dst"); look up a handful.
+    $order = array_keys($payload['ac']);
+    usort($order, fn ($a, $b) => ($payload['ac'][$a]['dst'] ?? 1e9) <=> ($payload['ac'][$b]['dst'] ?? 1e9));
+    $filled = 0;
+    foreach (array_slice($order, 0, 6) as $i) {
+        $row = &$payload['ac'][$i];
+        $callsign = strtoupper(trim((string) ($row['flight'] ?? '')));
+        if ($callsign !== '' && empty($row['orig_iata']) && empty($row['dest_iata'])) {
+            $fr = $get('https://api.adsbdb.com/v0/callsign/'.rawurlencode($callsign))['flightroute'] ?? null;
+            if (is_array($fr)) {
+                $row['orig_iata'] = $fr['origin']['iata_code'] ?? ($fr['origin']['icao_code'] ?? null);
+                $row['dest_iata'] = $fr['destination']['iata_code'] ?? ($fr['destination']['icao_code'] ?? null);
+                if (empty($row['ownOp']) && ! empty($fr['airline']['name'])) {
+                    $row['ownOp'] = $fr['airline']['name'];
+                }
+                $filled++;
+            }
+        }
+        $hex = strtolower(trim((string) ($row['hex'] ?? ''), " ~"));
+        if ($hex !== '' && (empty($row['desc']) || empty($row['r']) || empty($row['ownOp']))) {
+            $ac = $get('https://api.adsbdb.com/v0/aircraft/'.rawurlencode($hex))['aircraft'] ?? null;
+            if (is_array($ac)) {
+                if (empty($row['desc'])) {
+                    $row['desc'] = trim(($ac['manufacturer'] ?? '').' '.($ac['type'] ?? ''));
+                }
+                if (empty($row['r']) && ! empty($ac['registration'])) {
+                    $row['r'] = $ac['registration'];
+                }
+                if (empty($row['ownOp']) && ! empty($ac['registered_owner'])) {
+                    $row['ownOp'] = $ac['registered_owner'];
+                }
+            }
+        }
+        unset($row);
+    }
+    say("note  flight data: added routes for $filled aircraft from adsbdb.com");
+    return $payload;
+}
+
 // A payload failed if it (or any IDX_n part of a multi-URL plugin) is just an error.
 $isError = fn ($v): bool => is_array($v) && isset($v['error']) && count($v) === 1;
 $failedParts = function ($payload) use ($isError): array {
@@ -144,6 +202,9 @@ $render = function (Plugin $plugin, string $name, ?string $catalogName = null)
             if ($failedParts($merged)) {
                 $stale("its data source didn't answer");
                 return;
+            }
+            if (str_contains((string) $plugin->polling_url, 'adsb.lol') && is_array($merged)) {
+                $merged = enrichAdsb($merged);
             }
             $attrs = (new ReflectionMethod(Plugin::class, 'transformedPayloadAttributes'))->invoke($plugin, $merged);
             $plugin->update($attrs);
